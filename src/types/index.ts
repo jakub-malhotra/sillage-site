@@ -22,6 +22,8 @@ export interface WeatherData {
 export interface Recommendation {
   fragrance: Fragrance
   reasoning: string
+  fallback?: boolean
+  fallbackReason?: string
   timestamp: number
   weather: WeatherData
 }

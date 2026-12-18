@@ -1,4 +1,10 @@
-import type { IncomingMessage, ServerResponse } from 'http';
+import { z } from 'zod';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+
+const RecommendationSchema = z.object({
+  fragranceId: z.string().min(1),
+  reasoning: z.string().min(1),
+});
 
 interface ExtendedRequest extends IncomingMessage {
   body?: any;
@@ -17,7 +23,7 @@ export default async function handler(req: ExtendedRequest, res: ExtendedRespons
 
   try {
     const { fragrances, weather } = req.body || {};
-    if (!fragrances || !weather) {
+    if (!Array.isArray(fragrances) || fragrances.length === 0 || !weather) {
       return res.status(400).json({ error: 'Missing required parameters: fragrances or weather' });
     }
 
@@ -68,11 +74,45 @@ Respond with ONLY a JSON object in this exact format:
 
     const groqData = await groqRes.json();
     const content = groqData.choices[0]?.message?.content;
-    const result = JSON.parse(content);
 
-    const selectedFragrance = fragrances.find((f: any) => f.id === result.fragranceId) || fragrances[0];
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(content);
+    } catch {
+      return res.status(200).json({
+        fragrance: fragrances[0],
+        reasoning: 'The recommendation model returned invalid JSON, so the first fragrance in your collection was selected as a fallback.',
+        fallback: true,
+        fallbackReason: 'invalid_llm_json',
+      });
+    }
 
-    return res.status(200).json({ fragrance: selectedFragrance, reasoning: result.reasoning });
+    const validation = RecommendationSchema.safeParse(parsed);
+    if (!validation.success) {
+      return res.status(200).json({
+        fragrance: fragrances[0],
+        reasoning: 'The recommendation model returned an unexpected response shape, so the first fragrance in your collection was selected as a fallback.',
+        fallback: true,
+        fallbackReason: 'invalid_llm_response',
+      });
+    }
+
+    const result = validation.data;
+    const selectedFragrance = fragrances.find((f: any) => f.id === result.fragranceId);
+    if (!selectedFragrance) {
+      return res.status(200).json({
+        fragrance: fragrances[0],
+        reasoning: result.reasoning,
+        fallback: true,
+        fallbackReason: 'unknown_fragrance_id',
+      });
+    }
+
+    return res.status(200).json({
+      fragrance: selectedFragrance,
+      reasoning: result.reasoning,
+      fallback: false,
+    });
 
   } catch (err: any) {
     console.error('Error in recommendation handler:', err);

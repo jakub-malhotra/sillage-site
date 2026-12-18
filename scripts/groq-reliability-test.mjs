@@ -106,6 +106,12 @@ function validateRecommendResponse(parsed) {
   if (!SENT_IDS.has(f.id)) {
     return { valid: false, error: `Returned fragrance id "${f.id}" not in input list` }
   }
+  if (typeof parsed.fallback !== 'boolean') {
+    return { valid: false, error: 'Missing explicit fallback boolean' }
+  }
+  if (parsed.fallback && typeof parsed.fallbackReason !== 'string') {
+    return { valid: false, error: 'Fallback response missing fallbackReason' }
+  }
   return { valid: true, error: null }
 }
 
@@ -153,6 +159,8 @@ async function fetchCityWeather(city) {
 }
 
 function detectServerFallback(parsed, fragrances) {
+  if (typeof parsed.fallback === 'boolean') return parsed.fallback
+  // Older deployments had no explicit flag, so keep the heuristic for them.
   if (parsed.fragrance.id !== fragrances[0].id) return false
   const reasoningLower = parsed.reasoning.toLowerCase()
   const firstNameLower = fragrances[0].name.toLowerCase()
@@ -309,6 +317,8 @@ async function main() {
       neededRetry,
       firstStatus: firstAttempt?.status ?? 0,
       serverFallback: Boolean(firstAttempt?.serverFallback),
+      fallbackReason: firstAttempt?.parsed?.fallbackReason ?? null,
+      realPick: Boolean(firstAttempt?.schemaValid && !firstAttempt?.serverFallback),
       selectedId: finalAttempt?.parsed?.fragrance?.id ?? null,
       firstError: firstAttempt?.error ?? null,
     })
@@ -335,6 +345,7 @@ async function main() {
   const finalSuccessCount = records.filter((r) => r.finalSuccess).length
   const rateLimitCount = records.filter((r) => r.firstStatus === 429).length
   const serverFallbackCount = records.filter((r) => r.serverFallback).length
+  const realPickCount = records.filter((r) => r.realPick).length
 
   const weatherTimes = records.map((r) => r.weatherMs).sort((a, b) => a - b)
   const groqTimes = records
@@ -351,6 +362,8 @@ async function main() {
   )
   console.log(`Valid JSON on first try: ${validJsonCount} out of ${total}`)
   console.log(`Matched expected schema: ${schemaMatchCount} out of ${total}`)
+  console.log(`Real model picks (schema valid, fallback=false): ${realPickCount} out of ${total}`)
+  console.log(`Explicit fallback picks (fallback=true): ${serverFallbackCount} out of ${total}`)
   console.log(`Needed retry or fallback: ${retryOrFallbackCount} out of ${total}`)
   console.log(
     `Breakdown -> 429 rate limits: ${rateLimitCount} out of ${total} | server fallbacks: ${serverFallbackCount} out of ${total} | final valid after retries: ${finalSuccessCount} out of ${total}`

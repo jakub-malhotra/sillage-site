@@ -1,4 +1,18 @@
-import type { IncomingMessage, ServerResponse } from 'http';
+import { z } from 'zod';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+
+const ExtractedFragranceSchema = z.object({
+  name: z.string().trim().min(1),
+  brand: z.string().trim().min(1),
+  family: z.string().trim().min(1),
+  notes_top: z.array(z.string().trim().min(1)),
+  notes_heart: z.array(z.string().trim().min(1)),
+  notes_base: z.array(z.string().trim().min(1)),
+  best_seasons: z.array(z.enum(['spring', 'summer', 'autumn', 'winter'])).min(1),
+  best_time: z.enum(['day', 'night', 'both']),
+  longevity: z.enum(['poor', 'moderate', 'long', 'very_long']),
+  sillage: z.enum(['intimate', 'moderate', 'heavy', 'enormous']),
+});
 
 interface ExtendedRequest extends IncomingMessage {
   body?: any;
@@ -79,7 +93,30 @@ Constraints:
 
     const groqData = await groqRes.json();
     const content = groqData.choices[0]?.message?.content;
-    const result = JSON.parse(content);
+
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(content);
+    } catch {
+      return res.status(502).json({
+        error: 'The fragrance model returned invalid JSON. Please try again.',
+        fallback: false,
+      });
+    }
+
+    const validation = ExtractedFragranceSchema.safeParse(parsed);
+    if (!validation.success) {
+      return res.status(502).json({
+        error: 'The fragrance model returned data that did not match the expected schema. Please try again.',
+        fallback: false,
+        issues: validation.error.issues.map((issue) => ({
+          path: issue.path.join('.'),
+          message: issue.message,
+        })),
+      });
+    }
+
+    const result = validation.data;
 
     // Generate a unique id
     const cleanName = result.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
@@ -88,16 +125,8 @@ Constraints:
 
     const fragrance = {
       id,
-      name: result.name,
-      brand: result.brand,
-      family: result.family,
-      notes_top: Array.isArray(result.notes_top) ? result.notes_top : [],
-      notes_heart: Array.isArray(result.notes_heart) ? result.notes_heart : [],
-      notes_base: Array.isArray(result.notes_base) ? result.notes_base : [],
-      best_seasons: Array.isArray(result.best_seasons) ? result.best_seasons.filter((s: string) => ['spring', 'summer', 'autumn', 'winter'].includes(s)) : ['spring', 'summer', 'autumn', 'winter'],
-      best_time: ['day', 'night', 'both'].includes(result.best_time) ? result.best_time : 'both',
-      longevity: ['poor', 'moderate', 'long', 'very_long'].includes(result.longevity) ? result.longevity : 'moderate',
-      sillage: ['intimate', 'moderate', 'heavy', 'enormous'].includes(result.sillage) ? result.sillage : 'moderate'
+      ...result,
+      fallback: false,
     };
 
     return res.status(200).json(fragrance);

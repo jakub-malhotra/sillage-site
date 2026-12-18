@@ -31,7 +31,7 @@ function Dashboard() {
   const [weather, setWeather] = useState<WeatherData | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [recommendation, setRecommendation] = useState<{ fragrance: Fragrance; reasoning: string } | null>(null)
+  const [recommendation, setRecommendation] = useState<{ fragrance: Fragrance; reasoning: string; fallback?: boolean; fallbackReason?: string } | null>(null)
 
   // Resolve full fragrance objects from collection
   const ownedFragrances: Fragrance[] = useMemo(() => {
@@ -254,6 +254,7 @@ function Dashboard() {
 
             <p className="text-sm leading-relaxed text-amber-800">
               {recommendation.reasoning}
+              {recommendation.fallback ? <span> (fallback pick)</span> : null}
             </p>
 
             <div className="mt-4 flex flex-wrap gap-2">
