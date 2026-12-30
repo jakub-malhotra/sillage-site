@@ -10,3 +10,13 @@
     outline: none !important;
   }
 }
+
+@layer utilities {
+  .safe-area-top {
+    padding-top: max(3rem, env(safe-area-inset-top));
+  }
+
+  .safe-area-bottom {
+    padding-bottom: max(3rem, env(safe-area-inset-bottom));
+  }
+}
