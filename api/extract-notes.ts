@@ -2,21 +2,18 @@ import { EXTRACT_SYSTEM_PROMPT, buildExtractUserPrompt } from '../src/shared/pro
 import { parseExtractedContent } from '../src/shared/recommendation.js';
 import { ExtractNotesRequestSchema } from '../src/shared/schemas.js';
 import { checkRateLimit } from '../src/server/ratelimit.js';
-import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { VercelRequest, VercelResponse } from '@vercel/node';
 
-interface ExtendedRequest extends IncomingMessage {
-  body?: any;
+function sendJson(res: VercelResponse, status: number, body: unknown) {
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-store');
+  return res.status(status).json(body);
 }
 
-interface ExtendedResponse extends ServerResponse {
-  status: (statusCode: number) => ExtendedResponse;
-  json: (body: any) => void;
-  send: (body: any) => void;
-}
-
-export default async function handler(req: ExtendedRequest, res: ExtendedResponse) {
+export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method !== 'POST') {
-    return res.status(405).send('Method Not Allowed');
+    res.setHeader('Allow', 'POST');
+    return sendJson(res, 405, { error: 'Method Not Allowed' });
   }
 
   try {
@@ -30,8 +27,8 @@ export default async function handler(req: ExtendedRequest, res: ExtendedRespons
 
     if (!rateLimitResult.allowed) {
       res.setHeader('Retry-After', String(rateLimitResult.retryAfterSeconds ?? 3600));
-      return res.status(429).json({
-        error: 'Rate limit exceeded. You can search with AI 10 times per hour, please try again later.',
+      return sendJson(res, 429, {
+        error: 'Rate limit exceeded. You can look up notes 10 times per hour, please try again later.',
       });
     }
 
@@ -40,13 +37,13 @@ export default async function handler(req: ExtendedRequest, res: ExtendedRespons
       try {
         body = JSON.parse(body);
       } catch {
-        return res.status(400).json({ error: 'Request body must be valid JSON.' });
+        return sendJson(res, 400, { error: 'Request body must be valid JSON.' });
       }
     }
 
     const parsed = ExtractNotesRequestSchema.safeParse(body);
     if (!parsed.success) {
-      return res.status(400).json({
+      return sendJson(res, 400, {
         error: 'Invalid extract-notes request.',
         details: parsed.error.issues.map((issue) => ({
           path: issue.path.join('.'),
@@ -58,10 +55,15 @@ export default async function handler(req: ExtendedRequest, res: ExtendedRespons
     const apiKey = process.env.GROQ_API_KEY;
 
     if (!apiKey) {
-      return res.status(500).json({ error: 'Groq API key not configured on server.' });
+      return sendJson(res, 500, { error: 'Groq API key not configured on server.' });
     }
 
-    const groqRes = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 20000);
+    let groqRes: Response;
+    try {
+      groqRes = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+      signal: controller.signal,
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -77,22 +79,25 @@ export default async function handler(req: ExtendedRequest, res: ExtendedRespons
         max_tokens: 2048,
         response_format: { type: 'json_object' }
       })
-    });
+      });
+    } finally {
+      clearTimeout(timeout);
+    }
 
     if (!groqRes.ok) {
       console.error('Groq API error:', groqRes.status);
       if (groqRes.status === 429) {
-        return res.status(429).json({ error: 'Rate limit exceeded. Please try again later.' });
+        return sendJson(res, 429, { error: 'Rate limit exceeded. Please try again later.' });
       }
-      return res.status(502).json({ error: 'Fragrance lookup service unavailable. Please try again.' });
+      return sendJson(res, 502, { error: 'Fragrance lookup service unavailable. Please try again.' });
     }
 
     const groqData = await groqRes.json();
-    const content = groqData.choices[0]?.message?.content;
+    const content = groqData.choices?.[0]?.message?.content;
 
     const result = parseExtractedContent(content);
     if (!result.success) {
-      return res.status(502).json({
+      return sendJson(res, 502, {
         error: result.error,
         fallback: false,
         ...(result.issues ? { issues: result.issues } : {}),
@@ -110,10 +115,10 @@ export default async function handler(req: ExtendedRequest, res: ExtendedRespons
       fallback: false,
     };
 
-    return res.status(200).json(fragrance);
+    return sendJson(res, 200, fragrance);
 
-  } catch (err: any) {
+  } catch (err) {
     console.error('Error in extract-notes handler:', err);
-    return res.status(500).json({ error: 'Internal Server Error' });
+    return sendJson(res, 500, { error: 'Internal Server Error' });
   }
 }
