@@ -3,10 +3,10 @@ export interface Fragrance {
   name: string
   brand: string
   family: string
-  notes_top: string[]
-  notes_heart: string[]
-  notes_base: string[]
-  best_seasons: ('spring' | 'summer' | 'autumn' | 'winter')[]
+  notes_top: Array<string>
+  notes_heart: Array<string>
+  notes_base: Array<string>
+  best_seasons: Array<'spring' | 'summer' | 'autumn' | 'winter'>
   best_time: 'day' | 'night' | 'both'
   longevity: 'poor' | 'moderate' | 'long' | 'very_long'
   sillage: 'intimate' | 'moderate' | 'heavy' | 'enormous'
