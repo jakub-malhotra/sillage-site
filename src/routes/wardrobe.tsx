@@ -1,8 +1,9 @@
 import { Link, createFileRoute } from '@tanstack/react-router'
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import type { FragranceData } from '~/lib/fragrances'
 import { useLocalStorage } from '~/hooks/useLocalStorage'
 import { MY_FRAGRANCES } from '~/lib/fragrances'
+import { parseCollection } from '~/lib/collection'
 
 export const Route = createFileRoute('/wardrobe')({
   head: () => ({
@@ -10,44 +11,27 @@ export const Route = createFileRoute('/wardrobe')({
       { title: 'Wardrobe | Sillage' },
       {
         name: 'description',
-        content: 'Manage and organize your personal fragrance collection, explore notes, and search scents with AI on Sillage.',
+        content: 'Your fragrance collection, saved in your browser.',
       },
       { property: 'og:title', content: 'Wardrobe | Sillage' },
       {
         property: 'og:description',
-        content: 'Manage and organize your personal fragrance collection, explore notes, and search scents with AI on Sillage.',
+        content: 'Your fragrance collection, saved in your browser.',
       },
-      { property: 'og:image', content: '/og-image.png' },
+      { property: 'og:image', content: 'https://sillage-flax-kappa.vercel.app/og-image.png' },
+      { property: 'og:url', content: 'https://sillage-flax-kappa.vercel.app/wardrobe' },
     ],
   }),
   component: Wardrobe,
 })
 
 function Wardrobe() {
-  const [myCollection, setMyCollection] = useLocalStorage<Array<any>>('myCollection', [])
+  const [myCollection, setMyCollection] = useLocalStorage('myCollection', [], parseCollection)
   const [searchQuery, setSearchQuery] = useState('')
   const [extracting, setExtracting] = useState(false)
   const [extractError, setExtractError] = useState<string | null>(null)
 
-  // Resolve full fragrance objects from collection
-  const myFragrances: Array<FragranceData> = useMemo(() => {
-    return myCollection
-      .map(item => {
-        if (typeof item === 'string') {
-          return MY_FRAGRANCES.find(f => f.id === item) || null
-        }
-        return item
-      })
-      .filter((f): f is FragranceData => f !== null)
-  }, [myCollection])
-
-  // Automatically migrate legacy string IDs to full objects
-  useEffect(() => {
-    const hasStringIds = myCollection.some(item => typeof item === 'string')
-    if (hasStringIds && myFragrances.length > 0) {
-      setMyCollection(myFragrances)
-    }
-  }, [myCollection, myFragrances, setMyCollection])
+  const myFragrances = myCollection
 
   // Filter hardcoded fragrances by search query
   const searchResults = useMemo(() => {
@@ -62,7 +46,7 @@ function Wardrobe() {
 
   const addToCollection = (fragrance: FragranceData) => {
     if (myFragrances.some(f => f.id === fragrance.id)) return
-    setMyCollection(prev => [...prev, fragrance])
+    setMyCollection(prev => parseCollection([...prev, fragrance]))
     setSearchQuery('')
     setExtractError(null)
   }
@@ -71,11 +55,14 @@ function Wardrobe() {
     if (!searchQuery.trim()) return
     setExtracting(true)
     setExtractError(null)
+    const controller = new AbortController()
+    const timeout = setTimeout(() => controller.abort(), 25000)
     try {
       const response = await fetch('/api/extract-notes', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name: searchQuery }),
+        signal: controller.signal,
       })
 
       if (!response.ok) {
@@ -83,25 +70,37 @@ function Wardrobe() {
         throw new Error(errData.error || `HTTP error! status: ${response.status}`)
       }
 
-      const fragrance: FragranceData = await response.json()
+      let fragrance: FragranceData
+      try {
+        fragrance = await response.json()
+      } catch {
+        throw new Error('The lookup came back unreadable. Please try again.')
+      }
       addToCollection(fragrance)
-    } catch (err: any) {
-      setExtractError(err.message || 'Failed to extract fragrance notes')
+    } catch (err) {
+      setExtractError(
+        err instanceof Error && err.name === 'AbortError'
+          ? 'The lookup timed out. Please try again.'
+          : err instanceof Error
+            ? err.message
+            : 'Failed to look up fragrance notes',
+      )
     } finally {
+      clearTimeout(timeout)
       setExtracting(false)
     }
   }
 
   const removeFromCollection = (id: string) => {
-    setMyCollection(prev => prev.filter(f => (typeof f === 'string' ? f : f.id) !== id))
+    setMyCollection(prev => prev.filter(f => f.id !== id))
   }
 
   return (
     <div className="min-h-screen bg-amber-50">
-      <main className="mx-auto max-w-md px-6 py-12">
+      <main className="safe-area-top safe-area-bottom mx-auto max-w-md px-6 py-12">
         {/* Header */}
         <header className="mb-8">
-          <Link to="/" className="text-sm text-amber-800 hover:text-amber-950 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-800 rounded">
+          <Link to="/" className="inline-flex min-h-[44px] items-center text-sm text-amber-800 hover:text-amber-950 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-800 rounded">
             ← Back to Home
           </Link>
           <h1 className="mt-4 text-3xl font-light tracking-tight text-amber-900">Wardrobe</h1>
@@ -119,13 +118,13 @@ function Wardrobe() {
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search fragrances..."
               aria-label="Search fragrances to add to collection"
-              className="w-full rounded-xl border border-amber-200 bg-white px-4 py-3 text-sm outline-none transition-all focus:border-amber-400 focus:ring-2 focus:ring-amber-200"
+              className="min-h-[44px] w-full rounded-xl border border-amber-200 bg-white px-4 py-3 pr-12 text-base outline-none transition-all focus:border-amber-400 focus:ring-2 focus:ring-amber-200"
             />
             {searchQuery && (
               <button
                 onClick={() => setSearchQuery('')}
                 aria-label="Clear search text"
-                className="absolute right-4 top-1/2 -translate-y-1/2 text-amber-800 hover:text-amber-950 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-800 rounded"
+                className="absolute right-1 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center text-amber-800 hover:text-amber-950 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-800 rounded"
               >
                 ×
               </button>
@@ -140,7 +139,7 @@ function Wardrobe() {
                   key={fragrance.id}
                   onClick={() => addToCollection(fragrance)}
                   aria-label={`Add ${fragrance.name} by ${fragrance.brand} to collection`}
-                  className="flex w-full items-center justify-between border-b border-amber-50 px-4 py-3 text-left last:border-0 hover:bg-amber-50 focus:outline-none focus:bg-amber-50"
+                  className="flex min-h-[44px] w-full items-center justify-between border-b border-amber-50 px-4 py-3 text-left last:border-0 hover:bg-amber-50 focus:outline-none focus:bg-amber-50"
                 >
                   <div>
                     <p className="text-sm font-medium text-amber-900">{fragrance.name}</p>
@@ -162,10 +161,10 @@ function Wardrobe() {
               <button
                 onClick={handleExtractNotes}
                 disabled={extracting}
-                aria-label={`Search ${searchQuery} with AI`}
-                className="w-full rounded-xl bg-amber-900 py-3 text-center text-sm font-medium text-white shadow-sm transition-all hover:bg-amber-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-800 disabled:cursor-not-allowed disabled:opacity-50"
+                aria-label={`Look up notes for ${searchQuery}`}
+                className="min-h-[44px] w-full rounded-xl bg-amber-900 py-3 text-center text-sm font-medium text-white shadow-sm transition-all hover:bg-amber-800 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-800 disabled:cursor-not-allowed disabled:opacity-50"
               >
-                {extracting ? 'Searching with AI...' : `Search "${searchQuery}" with AI`}
+                {extracting ? 'Looking up notes...' : `Look up notes for "${searchQuery}"`}
               </button>
               {extractError && (
                 <p className="mt-2 text-center text-xs text-red-600" role="alert">{extractError}</p>
@@ -205,7 +204,7 @@ function Wardrobe() {
                   </div>
                   <button
                     onClick={() => removeFromCollection(fragrance.id)}
-                    className="ml-3 rounded-full p-2 text-amber-800 transition-colors hover:bg-amber-50 hover:text-red-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-800"
+                    className="ml-3 flex h-11 w-11 items-center justify-center rounded-full p-2 text-amber-800 transition-colors hover:bg-amber-50 hover:text-red-500 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-800"
                     aria-label={`Remove ${fragrance.name} from collection`}
                   >
                     <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">

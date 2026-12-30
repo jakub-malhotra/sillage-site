@@ -1,9 +1,10 @@
 import { Link, createFileRoute } from '@tanstack/react-router'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { Fragrance, WeatherData } from '~/types'
+import type { HistoryEntry } from '~/lib/collection'
 import { useLocalStorage } from '~/hooks/useLocalStorage'
 import { getCurrentWeather } from '~/lib/weather'
-import { MY_FRAGRANCES } from '~/lib/fragrances'
+import { parseCollection, parseHistory } from '~/lib/collection'
 
 export const Route = createFileRoute('/')({
   head: () => ({
@@ -11,47 +12,30 @@ export const Route = createFileRoute('/')({
       { title: 'Sillage - Daily Fragrance Recommendations' },
       {
         name: 'description',
-        content: 'Discover your scent for today based on real-time weather, temperature, and personal fragrance collection with Sillage.',
+        content: 'One fragrance from your collection, picked for today\'s weather.',
       },
       { property: 'og:title', content: 'Sillage - Daily Fragrance Recommendations' },
       {
         property: 'og:description',
-        content: 'Discover your scent for today based on real-time weather, temperature, and personal fragrance collection with Sillage.',
+        content: 'One fragrance from your collection, picked for today\'s weather.',
       },
-      { property: 'og:image', content: '/og-image.png' },
+      { property: 'og:image', content: 'https://sillage-flax-kappa.vercel.app/og-image.png' },
+      { property: 'og:url', content: 'https://sillage-flax-kappa.vercel.app/' },
     ],
   }),
   component: Dashboard,
 })
 
 function Dashboard() {
-  const [myCollection, setMyCollection] = useLocalStorage<Array<any>>('myCollection', [])
-  const [, setHistory] = useLocalStorage<Array<{ fragrance: Fragrance; reasoning: string; timestamp: number; weather: WeatherData }>>('history', [])
+  const [myCollection] = useLocalStorage('myCollection', [], parseCollection)
+  const [, setHistory] = useLocalStorage<Array<HistoryEntry>>('history', [], parseHistory)
 
   const [weather, setWeather] = useState<WeatherData | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [recommendation, setRecommendation] = useState<{ fragrance: Fragrance; reasoning: string; fallback?: boolean; fallbackReason?: string } | null>(null)
 
-  // Resolve full fragrance objects from collection
-  const ownedFragrances: Array<Fragrance> = useMemo(() => {
-    return myCollection
-      .map(item => {
-        if (typeof item === 'string') {
-          return MY_FRAGRANCES.find(f => f.id === item) || null
-        }
-        return item
-      })
-      .filter((f): f is Fragrance => f !== null)
-  }, [myCollection])
-
-  // Automatically migrate legacy string IDs to full objects if detected
-  useEffect(() => {
-    const hasStringIds = myCollection.some(item => typeof item === 'string')
-    if (hasStringIds && ownedFragrances.length > 0) {
-      setMyCollection(ownedFragrances)
-    }
-  }, [myCollection, ownedFragrances, setMyCollection])
+  const ownedFragrances = myCollection
 
   // Load weather on mount with unmount cleanup safety
   useEffect(() => {
@@ -102,11 +86,14 @@ function Dashboard() {
     setLoading(true)
     setError(null)
 
+    const controller = new AbortController()
+    const timeout = setTimeout(() => controller.abort(), 25000)
     try {
       const response = await fetch('/api/recommend', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ fragrances: ownedFragrances, weather }),
+        signal: controller.signal,
       })
 
       if (!response.ok) {
@@ -114,13 +101,18 @@ function Dashboard() {
         throw new Error(errorData.error || `HTTP error! status: ${response.status}`)
       }
 
-      const rec = await response.json()
+      let rec
+      try {
+        rec = await response.json()
+      } catch {
+        throw new Error('The recommendation came back unreadable. Please try again.')
+      }
       setRecommendation(rec)
 
       // Save to history
       setHistory(prev => [{ ...rec, timestamp: Date.now(), weather }, ...prev].slice(0, 50))
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err)
+      const message = err instanceof Error && err.name === 'AbortError' ? 'The request timed out. Please try again.' : err instanceof Error ? err.message : String(err)
       if (
         message.includes('rate_limit') ||
         message.includes('Rate limit') ||
@@ -131,6 +123,7 @@ function Dashboard() {
         setError(`Failed to get recommendation. ${message}`)
       }
     } finally {
+      clearTimeout(timeout)
       setLoading(false)
     }
   }
@@ -161,7 +154,7 @@ function Dashboard() {
 
   return (
     <div className={`min-h-screen transition-all duration-1000 ${getBgGradientClass(recommendation?.fragrance.family)}`}>
-      <main className="mx-auto max-w-md px-6 py-12">
+      <main className="safe-area-top safe-area-bottom mx-auto max-w-md px-6 py-12">
         {/* Header */}
         <header className="mb-10 text-center">
           <h1 className="text-3xl font-light tracking-tight text-amber-900">Sillage</h1>
@@ -190,7 +183,7 @@ function Dashboard() {
                   <p className="text-sm text-red-600">{error}</p>
                   <button
                     onClick={handleRetryWeather}
-                    className="mt-2 text-xs text-amber-800 underline hover:text-amber-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-800 rounded"
+                    className="mt-2 inline-flex min-h-[44px] items-center px-3 text-xs text-amber-800 underline hover:text-amber-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-800 rounded"
                     aria-label="Retry loading weather data"
                   >
                     Retry
@@ -209,7 +202,7 @@ function Dashboard() {
             {ownedFragrances.length === 0 ? (
               <span>
                 Your wardrobe is empty.{' '}
-                <Link to="/wardrobe" className="text-amber-800 underline hover:text-amber-950 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-800 rounded">
+                <Link to="/wardrobe" className="inline-flex min-h-[44px] items-center px-2 text-amber-800 underline hover:text-amber-950 focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-800 rounded">
                   Add fragrances
                 </Link>
               </span>
@@ -279,7 +272,7 @@ function Dashboard() {
         <nav className="mt-12 flex justify-center gap-8 text-sm">
           <Link
             to="/wardrobe"
-            className="text-amber-800 underline-offset-4 hover:text-amber-900 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-800 rounded"
+            className="inline-flex min-h-[44px] items-center px-3 text-amber-800 underline-offset-4 hover:text-amber-900 hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-800 rounded"
           >
             Wardrobe
           </Link>
