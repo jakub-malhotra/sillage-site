@@ -17,13 +17,22 @@ export interface RecommendationResult {
  * fragrance in the collection instead of erroring, and the fallback is
  * always flagged so the client can tell it apart from a real pick.
  */
+export function stripJsonFences(content: unknown): string {
+  if (typeof content !== 'string') return ''
+  return content
+    .trim()
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/, '')
+    .trim()
+}
+
 export function parseRecommendationContent(
   content: unknown,
   fragrances: Array<FragranceInput>,
 ): RecommendationResult {
   let parsed: unknown
   try {
-    parsed = JSON.parse(typeof content === 'string' ? content : '')
+    parsed = JSON.parse(stripJsonFences(content))
   } catch {
     return {
       fragrance: fragrances[0],
@@ -79,7 +88,7 @@ export type ExtractResult =
 export function parseExtractedContent(content: unknown): ExtractResult {
   let parsed: unknown
   try {
-    parsed = JSON.parse(typeof content === 'string' ? content : '')
+    parsed = JSON.parse(stripJsonFences(content))
   } catch {
     return {
       success: false,
