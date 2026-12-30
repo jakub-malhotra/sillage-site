@@ -26,3 +26,4 @@ app.config.timestamp_*.js
 .env.*
 !.env.example
 coverage
+*.log

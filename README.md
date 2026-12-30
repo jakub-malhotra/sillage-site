@@ -5,7 +5,7 @@
 a web app that picks a fragrance from your collection based on the day's weather. it checks the local temperature, humidity, and forecast through open-meteo, then uses ai to match the weather against the fragrances saved in your browser. the background colors shift to match the scent family it picks.
 
 ### stack
-react, typescript, vite, tailwind css, tanstack router, vercel serverless functions, groq api, open-meteo api.
+react, typescript, vite, tailwind css, tanstack router, vercel serverless functions, groq api, open-meteo api, upstash redis, zod, vitest.
 
 ### how it works
 - **weather-aware picks:** checks live temperature, humidity, conditions, and the 6-hour forecast via open-meteo to suggest scents that fit the weather.
@@ -24,8 +24,14 @@ see [`scripts/groq-reliability-test.mjs`](./scripts/groq-reliability-test.mjs) f
 
 ### local setup
 ```bash
-git clone [https://github.com/jakub-malhotra/sillage-site.git](https://github.com/jakub-malhotra/sillage-site.git)
-cd sillage
+git clone https://github.com/jakub-malhotra/sillage-site.git
+cd sillage-site
 npm install
-echo "GROQ_API_KEY=your_key_here" > .env.local
+cp .env.example .env.local
 vercel dev
+```
+
+### security, tests & ci
+- api routes validate request bodies with zod, treat client input as untrusted data in prompts, and rate limit with upstash redis (10 requests/hour per ip, fail-open if redis is unset locally).
+- `npm test` runs the vitest unit tests (validation, fallback handling, weather, local storage sanitization).
+- github actions ci runs lint, typecheck, tests, and build on every push to `main` and on pull requests.
