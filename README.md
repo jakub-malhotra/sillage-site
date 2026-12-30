@@ -1,6 +1,6 @@
 # sillage
 
-[live site](https://sillage-flax-kappa.vercel.app/)
+[live site](https://sillage-jm.vercel.app/)
 
 a web app that picks a fragrance from your collection based on the day's weather. it checks the local temperature, humidity, and forecast through open-meteo, then uses ai to match the weather against the fragrances saved in your browser. the background colors shift to match the scent family it picks.
 
