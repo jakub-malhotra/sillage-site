@@ -25,7 +25,7 @@ export const Route = createRootRouteWithContext<{
         content: "One fragrance from your collection, picked for today's weather.",
       },
       { property: 'og:type', content: 'website' },
-      { property: 'og:url', content: 'https://sillage-flax-kappa.vercel.app/' },
+      { property: 'og:url', content: 'https://sillage-jm.vercel.app/' },
       { property: 'og:site_name', content: 'Sillage' },
       { property: 'og:title', content: 'Sillage - One Fragrance For Today' },
       {
@@ -34,7 +34,7 @@ export const Route = createRootRouteWithContext<{
       },
       {
         property: 'og:image',
-        content: 'https://sillage-flax-kappa.vercel.app/og-image.png',
+        content: 'https://sillage-jm.vercel.app/og-image.png',
       },
       { property: 'og:image:width', content: '1200' },
       { property: 'og:image:height', content: '630' },
@@ -50,7 +50,7 @@ export const Route = createRootRouteWithContext<{
       },
       {
         name: 'twitter:image',
-        content: 'https://sillage-flax-kappa.vercel.app/og-image.png',
+        content: 'https://sillage-jm.vercel.app/og-image.png',
       },
       { name: 'mobile-web-app-capable', content: 'yes' },
       { name: 'apple-mobile-web-app-capable', content: 'yes' },
@@ -60,7 +60,7 @@ export const Route = createRootRouteWithContext<{
     ],
     links: [
       { rel: 'stylesheet', href: appCss },
-      { rel: 'canonical', href: 'https://sillage-flax-kappa.vercel.app/' },
+      { rel: 'canonical', href: 'https://sillage-jm.vercel.app/' },
       { rel: 'manifest', href: '/site.webmanifest' },
       { rel: 'apple-touch-icon', sizes: '180x180', href: '/apple-touch-icon.png' },
       { rel: 'icon', type: 'image/svg+xml', href: '/favicon.svg' },
