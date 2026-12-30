@@ -73,12 +73,27 @@ export async function fetchWeatherData(
 ): Promise<WeatherData> {
   const currentUrl = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,relative_humidity_2m,weather_code&hourly=temperature_2m&forecast_days=1`
 
-  const response = await fetchImpl(currentUrl)
+  const controller = new AbortController()
+  const timeout = setTimeout(() => controller.abort(), 10000)
+  let response: Response
+  try {
+    response = await fetchImpl(currentUrl, { signal: controller.signal })
+  } finally {
+    clearTimeout(timeout)
+  }
   if (!response.ok) {
     throw new Error('Weather fetch failed')
   }
 
-  const data = await response.json()
+  let data: {
+    current: { temperature_2m: number; relative_humidity_2m: number; weather_code: number }
+    hourly: { temperature_2m: Array<number> }
+  }
+  try {
+    data = await response.json()
+  } catch {
+    throw new Error('Weather data was unreadable. Please try again.')
+  }
 
   // Get 6-hour forecast (6 hours from now)
   const currentHour = new Date().getHours()
