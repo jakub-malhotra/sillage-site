@@ -1,56 +1,92 @@
 import type { WeatherData } from '~/types'
 
-export async function getCurrentWeather(): Promise<WeatherData> {
-  return new Promise((resolve, reject) => {
-    const DEFAULT_LAT = 40.7128
-    const DEFAULT_LON = -74.0060
+export const FALLBACK_LAT = 40.7128
+export const FALLBACK_LON = -74.006
 
-    if (!navigator.geolocation) {
+interface GeolocationLike {
+  getCurrentPosition: (
+    success: (position: {
+      coords: { latitude: number; longitude: number }
+    }) => void,
+    error: (error: { message: string }) => void,
+    options?: PositionOptions,
+  ) => void
+}
+
+export async function getCurrentWeather(
+  geolocation?: GeolocationLike | null,
+  fetchImpl: typeof fetch = fetch,
+): Promise<WeatherData> {
+  const geo =
+    geolocation !== undefined
+      ? geolocation
+      : typeof navigator !== 'undefined'
+        ? navigator.geolocation
+        : null
+
+  return new Promise((resolve, reject) => {
+    if (!geo) {
       console.warn('Geolocation not supported, using fallback location (New York)')
-      fetchWeatherData(DEFAULT_LAT, DEFAULT_LON).then(resolve).catch(reject)
+      fetchWeatherData(FALLBACK_LAT, FALLBACK_LON, fetchImpl)
+        .then(resolve)
+        .catch(reject)
       return
     }
 
-    navigator.geolocation.getCurrentPosition(
+    geo.getCurrentPosition(
       async (position) => {
         try {
           const { latitude, longitude } = position.coords
-          const weather = await fetchWeatherData(latitude, longitude)
+          const weather = await fetchWeatherData(latitude, longitude, fetchImpl)
           resolve(weather)
-        } catch (error) {
+        } catch {
           console.warn('Failed to fetch weather for current position, using fallback')
-          fetchWeatherData(DEFAULT_LAT, DEFAULT_LON).then(resolve).catch(reject)
+          fetchWeatherData(FALLBACK_LAT, FALLBACK_LON, fetchImpl)
+            .then(resolve)
+            .catch(reject)
         }
       },
       async (error) => {
-        console.warn(`Location access denied (${error.message}), using fallback location (New York)`)
+        console.warn(
+          `Location access denied (${error.message}), using fallback location (New York)`,
+        )
         try {
-          const weather = await fetchWeatherData(DEFAULT_LAT, DEFAULT_LON)
+          const weather = await fetchWeatherData(
+            FALLBACK_LAT,
+            FALLBACK_LON,
+            fetchImpl,
+          )
           resolve(weather)
         } catch (err) {
           reject(new Error(`Location access denied and fallback failed: ${err}`))
         }
       },
-      { timeout: 5000, enableHighAccuracy: false }
+      { timeout: 5000, enableHighAccuracy: false },
     )
   })
 }
 
-async function fetchWeatherData(lat: number, lon: number): Promise<WeatherData> {
+export async function fetchWeatherData(
+  lat: number,
+  lon: number,
+  fetchImpl: typeof fetch = fetch,
+): Promise<WeatherData> {
   const currentUrl = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,relative_humidity_2m,weather_code&hourly=temperature_2m&forecast_days=1`
-  
-  const response = await fetch(currentUrl)
+
+  const response = await fetchImpl(currentUrl)
   if (!response.ok) {
     throw new Error('Weather fetch failed')
   }
-  
+
   const data = await response.json()
-  
+
   // Get 6-hour forecast (6 hours from now)
   const currentHour = new Date().getHours()
   const forecastIndex = currentHour + 6
-  const forecastTemp = data.hourly.temperature_2m[Math.min(forecastIndex, 23)] ?? data.current.temperature_2m
-  
+  const forecastTemp =
+    data.hourly.temperature_2m[Math.min(forecastIndex, 23)] ??
+    data.current.temperature_2m
+
   return {
     temperature: data.current.temperature_2m,
     humidity: data.current.relative_humidity_2m,
@@ -59,7 +95,7 @@ async function fetchWeatherData(lat: number, lon: number): Promise<WeatherData> 
   }
 }
 
-function getWeatherCondition(code: number): string {
+export function getWeatherCondition(code: number): string {
   // WMO Weather interpretation codes
   if (code === 0) return 'clear'
   if (code >= 1 && code <= 3) return 'cloudy'
@@ -72,15 +108,17 @@ function getWeatherCondition(code: number): string {
   return 'unknown'
 }
 
-export function getSeasonFromMonth(): 'spring' | 'summer' | 'autumn' | 'winter' {
-  const month = new Date().getMonth()
+export function getSeasonFromMonth(
+  date: Date = new Date(),
+): 'spring' | 'summer' | 'autumn' | 'winter' {
+  const month = date.getMonth()
   if (month >= 2 && month <= 4) return 'spring'
   if (month >= 5 && month <= 7) return 'summer'
   if (month >= 8 && month <= 10) return 'autumn'
   return 'winter'
 }
 
-export function getTimeOfDay(): 'day' | 'night' {
-  const hour = new Date().getHours()
+export function getTimeOfDay(date: Date = new Date()): 'day' | 'night' {
+  const hour = date.getHours()
   return hour >= 6 && hour < 18 ? 'day' : 'night'
 }
