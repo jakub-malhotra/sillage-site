@@ -1,8 +1,8 @@
-import { createFileRoute, Link } from '@tanstack/react-router'
-import { useState, useMemo, useEffect } from 'react'
+import { Link, createFileRoute } from '@tanstack/react-router'
+import { useEffect, useMemo, useState } from 'react'
+import type { FragranceData } from '~/lib/fragrances'
 import { useLocalStorage } from '~/hooks/useLocalStorage'
 import { MY_FRAGRANCES } from '~/lib/fragrances'
-import type { FragranceData } from '~/lib/fragrances'
 
 export const Route = createFileRoute('/wardrobe')({
   head: () => ({
@@ -24,13 +24,13 @@ export const Route = createFileRoute('/wardrobe')({
 })
 
 function Wardrobe() {
-  const [myCollection, setMyCollection] = useLocalStorage<any[]>('myCollection', [])
+  const [myCollection, setMyCollection] = useLocalStorage<Array<any>>('myCollection', [])
   const [searchQuery, setSearchQuery] = useState('')
   const [extracting, setExtracting] = useState(false)
   const [extractError, setExtractError] = useState<string | null>(null)
 
   // Resolve full fragrance objects from collection
-  const myFragrances: FragranceData[] = useMemo(() => {
+  const myFragrances: Array<FragranceData> = useMemo(() => {
     return myCollection
       .map(item => {
         if (typeof item === 'string') {

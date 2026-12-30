@@ -1,9 +1,9 @@
-import { createFileRoute, Link } from '@tanstack/react-router'
-import { useState, useEffect, useMemo } from 'react'
+import { Link, createFileRoute } from '@tanstack/react-router'
+import { useEffect, useMemo, useState } from 'react'
+import type { Fragrance, WeatherData } from '~/types'
 import { useLocalStorage } from '~/hooks/useLocalStorage'
 import { getCurrentWeather } from '~/lib/weather'
 import { MY_FRAGRANCES } from '~/lib/fragrances'
-import type { WeatherData, Fragrance } from '~/types'
 
 export const Route = createFileRoute('/')({
   head: () => ({
@@ -25,7 +25,7 @@ export const Route = createFileRoute('/')({
 })
 
 function Dashboard() {
-  const [myCollection, setMyCollection] = useLocalStorage<any[]>('myCollection', [])
+  const [myCollection, setMyCollection] = useLocalStorage<Array<any>>('myCollection', [])
   const [, setHistory] = useLocalStorage<Array<{ fragrance: Fragrance; reasoning: string; timestamp: number; weather: WeatherData }>>('history', [])
 
   const [weather, setWeather] = useState<WeatherData | null>(null)
@@ -34,7 +34,7 @@ function Dashboard() {
   const [recommendation, setRecommendation] = useState<{ fragrance: Fragrance; reasoning: string; fallback?: boolean; fallbackReason?: string } | null>(null)
 
   // Resolve full fragrance objects from collection
-  const ownedFragrances: Fragrance[] = useMemo(() => {
+  const ownedFragrances: Array<Fragrance> = useMemo(() => {
     return myCollection
       .map(item => {
         if (typeof item === 'string') {
@@ -160,7 +160,7 @@ function Dashboard() {
   }
 
   return (
-    <div className={`min-h-screen transition-all duration-1000 ${getBgGradientClass(recommendation?.fragrance?.family)}`}>
+    <div className={`min-h-screen transition-all duration-1000 ${getBgGradientClass(recommendation?.fragrance.family)}`}>
       <main className="mx-auto max-w-md px-6 py-12">
         {/* Header */}
         <header className="mb-10 text-center">
