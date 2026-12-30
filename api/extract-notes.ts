@@ -1,18 +1,8 @@
-import { z } from 'zod';
+import { EXTRACT_SYSTEM_PROMPT, buildExtractUserPrompt } from '../src/shared/prompt.js';
+import { parseExtractedContent } from '../src/shared/recommendation.js';
+import { ExtractNotesRequestSchema } from '../src/shared/schemas.js';
+import { checkRateLimit } from '../src/server/ratelimit.js';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-
-const ExtractedFragranceSchema = z.object({
-  name: z.string().trim().min(1),
-  brand: z.string().trim().min(1),
-  family: z.string().trim().min(1),
-  notes_top: z.array(z.string().trim().min(1)),
-  notes_heart: z.array(z.string().trim().min(1)),
-  notes_base: z.array(z.string().trim().min(1)),
-  best_seasons: z.array(z.enum(['spring', 'summer', 'autumn', 'winter'])).min(1),
-  best_time: z.enum(['day', 'night', 'both']),
-  longevity: z.enum(['poor', 'moderate', 'long', 'very_long']),
-  sillage: z.enum(['intimate', 'moderate', 'heavy', 'enormous']),
-});
 
 interface ExtendedRequest extends IncomingMessage {
   body?: any;
@@ -30,43 +20,46 @@ export default async function handler(req: ExtendedRequest, res: ExtendedRespons
   }
 
   try {
-    const { name } = req.body || {};
-    if (!name || typeof name !== 'string' || !name.trim()) {
-      return res.status(400).json({ error: 'Missing required parameter: name' });
+    let rateLimitResult: { allowed: boolean; retryAfterSeconds?: number };
+    try {
+      rateLimitResult = await checkRateLimit(req.headers, 'extract-notes');
+    } catch (err) {
+      console.warn('[ratelimit] Redis check failed, failing open:', err);
+      rateLimitResult = { allowed: true };
+    }
+
+    if (!rateLimitResult.allowed) {
+      res.setHeader('Retry-After', String(rateLimitResult.retryAfterSeconds ?? 3600));
+      return res.status(429).json({
+        error: 'Rate limit exceeded. You can search with AI 10 times per hour, please try again later.',
+      });
+    }
+
+    let body: unknown = req.body;
+    if (typeof body === 'string') {
+      try {
+        body = JSON.parse(body);
+      } catch {
+        return res.status(400).json({ error: 'Request body must be valid JSON.' });
+      }
+    }
+
+    const parsed = ExtractNotesRequestSchema.safeParse(body);
+    if (!parsed.success) {
+      return res.status(400).json({
+        error: 'Invalid extract-notes request.',
+        details: parsed.error.issues.map((issue) => ({
+          path: issue.path.join('.'),
+          message: issue.message,
+        })),
+      });
     }
 
     const apiKey = process.env.GROQ_API_KEY;
 
     if (!apiKey) {
-      return res.status(500).json({ error: 'Groq API key not configured on Vercel server. Please add GROQ_API_KEY to your Vercel environment variables.' });
+      return res.status(500).json({ error: 'Groq API key not configured on server.' });
     }
-
-    const prompt = `You are a fragrance note database. Look up the following fragrance and extract its details.
-
-Fragrance to look up: "${name}"
-
-If the fragrance is real, return its actual details. If the fragrance is fictional or unknown, use your expertise to guess reasonable notes and family based on the name.
-
-Respond with ONLY a JSON object in this exact format (all lowercase values for best_seasons, best_time, longevity, sillage):
-{
-  "name": "Standardized Fragrance Name",
-  "brand": "Standardized Brand/House Name",
-  "family": "Fragrance Family (e.g., Woody, Floral, Fresh, Citrus, Oriental, Chypre, Gourmand, Leather)",
-  "notes_top": ["note1", "note2", "note3"],
-  "notes_heart": ["note1", "note2", "note3"],
-  "notes_base": ["note1", "note2", "note3"],
-  "best_seasons": ["spring", "summer", "autumn", "winter"],
-  "best_time": "day", 
-  "longevity": "moderate",
-  "sillage": "moderate"
-}
-
-Constraints:
-- "best_seasons" must only contain array values from: "spring", "summer", "autumn", "winter"
-- "best_time" must be exactly one of: "day", "night", "both"
-- "longevity" must be exactly one of: "poor", "moderate", "long", "very_long"
-- "sillage" must be exactly one of: "intimate", "moderate", "heavy", "enormous"
-- Do not output any markdown formatting (no backticks, no \`\`\`json blocks), just the raw JSON object.`;
 
     const groqRes = await fetch('https://api.groq.com/openai/v1/chat/completions', {
       method: 'POST',
@@ -77,8 +70,8 @@ Constraints:
       body: JSON.stringify({
         model: 'openai/gpt-oss-120b',
         messages: [
-          { role: 'system', content: 'You are a fragrance database API. Return precise raw JSON.' },
-          { role: 'user', content: prompt },
+          { role: 'system', content: EXTRACT_SYSTEM_PROMPT },
+          { role: 'user', content: buildExtractUserPrompt(parsed.data) },
         ],
         temperature: 0.2,
         max_tokens: 2048,
@@ -87,45 +80,33 @@ Constraints:
     });
 
     if (!groqRes.ok) {
-      const errorText = await groqRes.text();
-      return res.status(groqRes.status || 500).json({ error: errorText });
+      console.error('Groq API error:', groqRes.status);
+      if (groqRes.status === 429) {
+        return res.status(429).json({ error: 'Rate limit exceeded. Please try again later.' });
+      }
+      return res.status(502).json({ error: 'Fragrance lookup service unavailable. Please try again.' });
     }
 
     const groqData = await groqRes.json();
     const content = groqData.choices[0]?.message?.content;
 
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(content);
-    } catch {
+    const result = parseExtractedContent(content);
+    if (!result.success) {
       return res.status(502).json({
-        error: 'The fragrance model returned invalid JSON. Please try again.',
+        error: result.error,
         fallback: false,
+        ...(result.issues ? { issues: result.issues } : {}),
       });
     }
-
-    const validation = ExtractedFragranceSchema.safeParse(parsed);
-    if (!validation.success) {
-      return res.status(502).json({
-        error: 'The fragrance model returned data that did not match the expected schema. Please try again.',
-        fallback: false,
-        issues: validation.error.issues.map((issue) => ({
-          path: issue.path.join('.'),
-          message: issue.message,
-        })),
-      });
-    }
-
-    const result = validation.data;
 
     // Generate a unique id
-    const cleanName = result.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
-    const cleanBrand = result.brand.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+    const cleanName = result.fragrance.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
+    const cleanBrand = result.fragrance.brand.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
     const id = `custom-${cleanBrand}-${cleanName}-${Date.now().toString().slice(-4)}`;
 
     const fragrance = {
       id,
-      ...result,
+      ...result.fragrance,
       fallback: false,
     };
 
@@ -133,6 +114,6 @@ Constraints:
 
   } catch (err: any) {
     console.error('Error in extract-notes handler:', err);
-    return res.status(500).json({ error: err.message || 'Internal Server Error' });
+    return res.status(500).json({ error: 'Internal Server Error' });
   }
 }

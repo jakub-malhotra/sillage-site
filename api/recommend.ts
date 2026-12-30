@@ -1,10 +1,8 @@
-import { z } from 'zod';
+import { RECOMMEND_SYSTEM_PROMPT, buildRecommendUserPrompt } from '../src/shared/prompt.js';
+import { parseRecommendationContent } from '../src/shared/recommendation.js';
+import { RecommendRequestSchema } from '../src/shared/schemas.js';
+import { checkRateLimit } from '../src/server/ratelimit.js';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-
-const RecommendationSchema = z.object({
-  fragranceId: z.string().min(1),
-  reasoning: z.string().min(1),
-});
 
 interface ExtendedRequest extends IncomingMessage {
   body?: any;
@@ -22,32 +20,48 @@ export default async function handler(req: ExtendedRequest, res: ExtendedRespons
   }
 
   try {
-    const { fragrances, weather } = req.body || {};
-    if (!Array.isArray(fragrances) || fragrances.length === 0 || !weather) {
-      return res.status(400).json({ error: 'Missing required parameters: fragrances or weather' });
+    let rateLimitResult: { allowed: boolean; retryAfterSeconds?: number };
+    try {
+      rateLimitResult = await checkRateLimit(req.headers, 'recommend');
+    } catch (err) {
+      console.warn('[ratelimit] Redis check failed, failing open:', err);
+      rateLimitResult = { allowed: true };
     }
+
+    if (!rateLimitResult.allowed) {
+      res.setHeader('Retry-After', String(rateLimitResult.retryAfterSeconds ?? 3600));
+      return res.status(429).json({
+        error: 'Rate limit exceeded. You can request 10 recommendations per hour, please try again later.',
+      });
+    }
+
+    let body: unknown = req.body;
+    if (typeof body === 'string') {
+      try {
+        body = JSON.parse(body);
+      } catch {
+        return res.status(400).json({ error: 'Request body must be valid JSON.' });
+      }
+    }
+
+    const parsed = RecommendRequestSchema.safeParse(body);
+    if (!parsed.success) {
+      return res.status(400).json({
+        error: 'Invalid recommendation request.',
+        details: parsed.error.issues.map((issue) => ({
+          path: issue.path.join('.'),
+          message: issue.message,
+        })),
+      });
+    }
+
+    const { fragrances } = parsed.data;
 
     const apiKey = process.env.GROQ_API_KEY;
 
     if (!apiKey) {
-      return res.status(500).json({ error: 'Groq API key not configured on Vercel server. Please add GROQ_API_KEY to your Vercel environment variables.' });
+      return res.status(500).json({ error: 'Groq API key not configured on server.' });
     }
-
-    const prompt = `You are a fragrance expert. Given the current weather and a collection of fragrances, recommend exactly ONE fragrance that best fits today.
-
-Current Weather:
-- Temperature: ${weather.temperature}°C
-- Humidity: ${weather.humidity}%
-- Condition: ${weather.condition}
-
-Available Fragrances:
-${fragrances.map((f: any) => `- ${f.id}: ${f.name} by ${f.brand} (${f.family})`).join('\n')}
-
-Respond with ONLY a JSON object in this exact format:
-{
-  "fragranceId": "the exact id of the fragrance",
-  "reasoning": "One elegant sentence explaining why this scent fits today's weather."
-}`;
 
     const groqRes = await fetch('https://api.groq.com/openai/v1/chat/completions', {
       method: 'POST',
@@ -58,8 +72,8 @@ Respond with ONLY a JSON object in this exact format:
       body: JSON.stringify({
         model: 'openai/gpt-oss-120b',
         messages: [
-          { role: 'system', content: 'You are a fragrance recommendation engine. Return precise JSON.' },
-          { role: 'user', content: prompt },
+          { role: 'system', content: RECOMMEND_SYSTEM_PROMPT },
+          { role: 'user', content: buildRecommendUserPrompt(parsed.data) },
         ],
         temperature: 0.5,
         max_tokens: 2048,
@@ -68,54 +82,20 @@ Respond with ONLY a JSON object in this exact format:
     });
 
     if (!groqRes.ok) {
-      const errorText = await groqRes.text();
-      return res.status(groqRes.status || 500).json({ error: errorText });
+      console.error('Groq API error:', groqRes.status);
+      if (groqRes.status === 429) {
+        return res.status(429).json({ error: 'Rate limit exceeded. Please try again later.' });
+      }
+      return res.status(502).json({ error: 'Recommendation service unavailable. Please try again.' });
     }
 
     const groqData = await groqRes.json();
     const content = groqData.choices[0]?.message?.content;
 
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(content);
-    } catch {
-      return res.status(200).json({
-        fragrance: fragrances[0],
-        reasoning: 'The recommendation model returned invalid JSON, so the first fragrance in your collection was selected as a fallback.',
-        fallback: true,
-        fallbackReason: 'invalid_llm_json',
-      });
-    }
-
-    const validation = RecommendationSchema.safeParse(parsed);
-    if (!validation.success) {
-      return res.status(200).json({
-        fragrance: fragrances[0],
-        reasoning: 'The recommendation model returned an unexpected response shape, so the first fragrance in your collection was selected as a fallback.',
-        fallback: true,
-        fallbackReason: 'invalid_llm_response',
-      });
-    }
-
-    const result = validation.data;
-    const selectedFragrance = fragrances.find((f: any) => f.id === result.fragranceId);
-    if (!selectedFragrance) {
-      return res.status(200).json({
-        fragrance: fragrances[0],
-        reasoning: result.reasoning,
-        fallback: true,
-        fallbackReason: 'unknown_fragrance_id',
-      });
-    }
-
-    return res.status(200).json({
-      fragrance: selectedFragrance,
-      reasoning: result.reasoning,
-      fallback: false,
-    });
+    return res.status(200).json(parseRecommendationContent(content, fragrances));
 
   } catch (err: any) {
     console.error('Error in recommendation handler:', err);
-    return res.status(500).json({ error: err.message || 'Internal Server Error' });
+    return res.status(500).json({ error: 'Internal Server Error' });
   }
 }
