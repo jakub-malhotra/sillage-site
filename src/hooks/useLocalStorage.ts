@@ -1,11 +1,17 @@
 import { useCallback, useEffect, useState } from 'react'
 
-export function useLocalStorage<T>(key: string, initialValue: T): [T, (value: T | ((prev: T) => T)) => void] {
+export function useLocalStorage<T>(
+  key: string,
+  initialValue: T,
+  validate?: (raw: unknown) => T,
+): [T, (value: T | ((prev: T) => T)) => void] {
   const [storedValue, setStoredValue] = useState<T>(() => {
     if (typeof window === 'undefined') return initialValue
     try {
       const item = window.localStorage.getItem(key)
-      return item ? JSON.parse(item) : initialValue
+      if (!item) return initialValue
+      const parsed: unknown = JSON.parse(item)
+      return validate ? validate(parsed) : (parsed as T)
     } catch {
       return initialValue
     }
@@ -18,7 +24,8 @@ export function useLocalStorage<T>(key: string, initialValue: T): [T, (value: T 
     const handleStorageChange = (event: StorageEvent) => {
       if (event.key === key && event.newValue !== null) {
         try {
-          setStoredValue(JSON.parse(event.newValue))
+          const parsed: unknown = JSON.parse(event.newValue)
+          setStoredValue(validate ? validate(parsed) : (parsed as T))
         } catch {
           // Ignore parse errors on external change
         }
@@ -29,7 +36,7 @@ export function useLocalStorage<T>(key: string, initialValue: T): [T, (value: T 
     return () => {
       window.removeEventListener('storage', handleStorageChange)
     }
-  }, [key])
+  }, [key, validate])
 
   const setValue = useCallback((value: T | ((prev: T) => T)) => {
     try {
