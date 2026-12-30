@@ -1,7 +1,7 @@
 # groq reliability & latency benchmark results
 
 - **date:** november 15, 2026
-- **endpoint:** `https://sillage-flax-kappa.vercel.app/api/recommend`
+- **endpoint:** `https://sillage-jm.vercel.app/api/recommend`
 - **test script:** [`scripts/groq-reliability-test.mjs`](./groq-reliability-test.mjs)
 - **test scope:** 50 global cities against an 18-fragrance collection spanning aquatic, citrus, woody, floral, oriental, leather, and gourmand profiles.
 
@@ -29,7 +29,7 @@
 ### raw test log
 
 ```text
-Testing 50 cities against [https://sillage-flax-kappa.vercel.app/api/recommend](https://sillage-flax-kappa.vercel.app/api/recommend)
+Testing 50 cities against [https://sillage-jm.vercel.app/api/recommend](https://sillage-jm.vercel.app/api/recommend)
 Fragrance wardrobe size: 18
 ---
 [01/50] New York        |   5.2°C  64% clear   | weather=1172ms groq=1710ms full=2882ms | OK

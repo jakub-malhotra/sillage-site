@@ -2,7 +2,7 @@ import { performance } from 'node:perf_hooks'
 import { MY_FRAGRANCES } from '../src/lib/fragrances.ts'
 
 const API_URL =
-  process.env.API_URL || 'https://sillage-flax-kappa.vercel.app/api/recommend'
+  process.env.API_URL || 'https://sillage-jm.vercel.app/api/recommend'
 const DELAY_BETWEEN_REQUESTS_MS = Number(process.env.DELAY_MS ?? 5500)
 const MAX_RETRIES = 2
 
